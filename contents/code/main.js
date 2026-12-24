@@ -81,12 +81,10 @@ function matches(a, b) {
         Math.abs(a.height - b.height) <= 2;
 }
 
-// Apply a zone geometry, then keep re-applying it while the window settles.
-function place(entry, rect) {
-    entry.rect = rect;
+// Keep re-applying an entry's zone geometry while the window settles.
+function settle(entry) {
     entry.ticks = 0;
     entry.settling = true;
-    entry.window.frameGeometry = rect;
 
     if (!entry.timer) {
         entry.timer = new QTimer();
@@ -108,6 +106,32 @@ function place(entry, rect) {
     }
 
     entry.timer.start();
+}
+
+// Apply a zone geometry. A maximized window only records it for later.
+function place(entry, rect) {
+    entry.rect = rect;
+
+    if (entry.maximized) {
+        return;
+    }
+
+    entry.window.frameGeometry = rect;
+    settle(entry);
+}
+
+// Whether a maximized or fullscreen window is occupying a monitor.
+function isOccupied(output, desktop, ignore) {
+    return workspace.windowList().some(w =>
+        w !== ignore &&
+        w.normalWindow &&
+        !w.minimized &&
+        !w.deleted &&
+        w.output === output &&
+        (w.onAllDesktops || w.desktops.indexOf(desktop) !== -1) &&
+        // 3 is maximized both horizontally and vertically.
+        (w.fullScreen || w.maximizeMode === 3)
+    );
 }
 
 function relayout(output, desktop, side) {
@@ -268,7 +292,8 @@ function getAvailableSide(output, desktop) {
 }
 
 // Put the active window in the emptier zone on its current monitor,
-// or on the nearest monitor with space if both zones are full.
+// or on the nearest monitor with space if both zones are full or
+// a maximized window is on it.
 function zoneActiveWindow() {
     const window = workspace.activeWindow;
 
@@ -296,7 +321,10 @@ function zoneActiveWindow() {
             Math.hypot(b.geometry.x - home.x, b.geometry.y - home.y)
         );
 
-    const output = outputs.find(other => getAvailableSide(other, desktop));
+    const output = outputs.find(other =>
+        !isOccupied(other, desktop, window) &&
+        getAvailableSide(other, desktop)
+    );
 
     if (!output) {
         return;
@@ -650,6 +678,28 @@ function watch(window) {
         // Only a mouse move releases the window, not a resize.
         if (window.move) {
             release(window);
+        }
+    });
+
+    // Emitted as soon as maximize is requested, so settling stops in time.
+    window.maximizedAboutToChange.connect(mode => {
+        const entry = find(window);
+
+        if (!entry) {
+            return;
+        }
+
+        entry.maximized = mode !== 0;
+
+        if (entry.maximized) {
+            entry.settling = false;
+
+            if (entry.timer) {
+                entry.timer.stop();
+            }
+        } else {
+            // Restored: return to the zone once KWin has finished.
+            settle(entry);
         }
     });
 
