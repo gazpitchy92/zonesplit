@@ -1,7 +1,7 @@
 const MAX_PER_ZONE = 4;
 
 // Gap in pixels between tiled windows and work area edges.
-const GAP = 5;
+const GAP = 20;
 
 // Time a new window stays invisible while it is positioned, and fade length.
 const REVEAL_DELAY = 300;

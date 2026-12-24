@@ -4,7 +4,7 @@
         "Id": "zone-split",
         "Name": "Zone Split",
         "Description": "Left and right zones on each monitor, split between up to 4 windows",
-        "Version": "1.46"
+        "Version": "1.49"
     },
     "X-Plasma-API": "javascript",
     "X-Plasma-MainScript": "code/main.js"
