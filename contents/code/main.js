@@ -291,6 +291,80 @@ function getAvailableSide(output, desktop) {
         );
 }
 
+// Move the other windows off a monitor which is being maximized on.
+// Windows with nowhere to go stay where they are.
+function pushOthers(maximized) {
+    const source = maximized.output;
+
+    if (IGNORED_OUTPUTS.includes(source.name)) {
+        return;
+    }
+
+    const desktop = maximized.desktops.length > 0
+        ? maximized.desktops[0]
+        : workspace.currentDesktop;
+
+    const home = source.geometry;
+
+    // The other monitors, nearest first.
+    const outputs = workspace.screens
+        .filter(output => output !== source && !IGNORED_OUTPUTS.includes(output.name))
+        .sort((a, b) =>
+            Math.hypot(a.geometry.x - home.x, a.geometry.y - home.y) -
+            Math.hypot(b.geometry.x - home.x, b.geometry.y - home.y)
+        );
+
+    const order = workspace.stackingOrder;
+
+    const others = workspace.windowList().filter(w =>
+        w !== maximized &&
+        w.normalWindow &&
+        !w.transient &&
+        !w.minimized &&
+        !w.fullScreen &&
+        !w.deleted &&
+        w.maximizeMode !== 3 &&
+        w.moveable && w.resizeable &&
+        w.output === source &&
+        (w.onAllDesktops || w.desktops.indexOf(desktop) !== -1)
+    );
+
+    // Most recently used first.
+    others.sort((a, b) =>
+        order.indexOf(b) - order.indexOf(a)
+    );
+
+    others.forEach(window => {
+        const output = outputs.find(other =>
+            !isOccupied(other, desktop, window) &&
+            getAvailableSide(other, desktop)
+        );
+
+        if (!output) {
+            return;
+        }
+
+        const side = getAvailableSide(output, desktop);
+
+        release(window);
+
+        if (window.tile) {
+            window.tile.unmanage(window);
+        }
+
+        window.setMaximize(false, false);
+
+        zoned.push({
+            window: window,
+            output: output,
+            desktop: desktop,
+            side: side
+        });
+
+        relayout(output, desktop, side);
+    });
+}
+
 // Put the active window in the emptier zone on its current monitor,
 // or on the nearest monitor with space if both zones are full or
 // a maximized window is on it.
@@ -685,11 +759,18 @@ function watch(window) {
     window.maximizedAboutToChange.connect(mode => {
         const entry = find(window);
 
+        if (entry) {
+            entry.maximized = mode !== 0;
+        }
+
+        // 3 is maximized both horizontally and vertically.
+        if (mode === 3 && window.normalWindow) {
+            pushOthers(window);
+        }
+
         if (!entry) {
             return;
         }
-
-        entry.maximized = mode !== 0;
 
         if (entry.maximized) {
             entry.settling = false;
