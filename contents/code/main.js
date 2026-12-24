@@ -121,7 +121,7 @@ function place(entry, rect) {
 }
 
 // Whether a maximized or fullscreen window is occupying a monitor.
-function isOccupied(output, desktop, ignore) {
+function isOccupied(output, desktop, ignore, fullScreenOnly) {
     return workspace.windowList().some(w =>
         w !== ignore &&
         w.normalWindow &&
@@ -130,8 +130,56 @@ function isOccupied(output, desktop, ignore) {
         w.output === output &&
         (w.onAllDesktops || w.desktops.indexOf(desktop) !== -1) &&
         // 3 is maximized both horizontally and vertically.
-        (w.fullScreen || w.maximizeMode === 3)
+        (w.fullScreen || (!fullScreenOnly && w.maximizeMode === 3))
     );
+}
+
+// Un-maximize anything on a monitor and zone it, making room for an incoming
+// window. incomingSide is the side that window is moving to, if known.
+function restoreMaximized(output, desktop, incoming, incomingSide) {
+    const maximized = workspace.windowList().filter(w =>
+        w !== incoming &&
+        w.normalWindow &&
+        !w.minimized &&
+        !w.fullScreen &&
+        !w.deleted &&
+        w.maximizeMode === 3 &&
+        w.moveable && w.resizeable &&
+        w.output === output &&
+        (w.onAllDesktops || w.desktops.indexOf(desktop) !== -1)
+    );
+
+    maximized.forEach(window => {
+        const previous = find(window);
+        let side;
+
+        if (incomingSide) {
+            side = incomingSide === "left" ? "right" : "left";
+        } else if (previous && previous.output === output) {
+            side = previous.side;
+        }
+
+        release(window);
+
+        if (!side || members(output, desktop, side).length >= MAX_PER_ZONE) {
+            side = getAvailableSide(output, desktop);
+        }
+
+        if (!side) {
+            return;
+        }
+
+        window.setMaximize(false, false);
+
+        zoned.push({
+            window: window,
+            output: output,
+            desktop: desktop,
+            side: side
+        });
+
+        relayout(output, desktop, side);
+    });
 }
 
 function relayout(output, desktop, side) {
@@ -266,6 +314,8 @@ function moveToZone(direction) {
 
     window.setMaximize(false, false);
 
+    restoreMaximized(target.output, desktop, window, target.side);
+
     // Register the new zone.
     zoned.push({
         window: window,
@@ -367,7 +417,7 @@ function pushOthers(maximized) {
 
 // Put the active window in the emptier zone on its current monitor,
 // or on the nearest monitor with space if both zones are full or
-// a maximized window is on it.
+// a fullscreen window is on it.
 function zoneActiveWindow() {
     const window = workspace.activeWindow;
 
@@ -396,7 +446,7 @@ function zoneActiveWindow() {
         );
 
     const output = outputs.find(other =>
-        !isOccupied(other, desktop, window) &&
+        !isOccupied(other, desktop, window, true) &&
         getAvailableSide(other, desktop)
     );
 
@@ -404,7 +454,13 @@ function zoneActiveWindow() {
         return;
     }
 
+    restoreMaximized(output, desktop, window);
+
     const side = getAvailableSide(output, desktop);
+
+    if (!side) {
+        return;
+    }
 
     if (window.tile) {
         window.tile.unmanage(window);
